@@ -1,0 +1,227 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  USER
+  SHOP_OWNER
+  ADMIN
+}
+
+enum VerificationStatus {
+  PENDING
+  VERIFIED
+  REJECTED
+}
+
+enum JobStatus {
+  PENDING
+  WAITING
+  PRINTING
+  READY
+  COMPLETED
+  CANCELLED
+}
+
+enum PaymentStatus {
+  PENDING
+  PAID
+  REFUNDED
+  FAILED
+}
+
+enum RefundStatus {
+  NONE
+  REQUESTED
+  APPROVED
+  REJECTED
+  PROCESSED
+}
+
+enum PaperSize {
+  A4
+  A3
+  A2
+  LEGAL
+}
+
+enum ColorType {
+  BW
+  COLOR
+}
+
+enum PrinterType {
+  LASER
+  INKJET
+  OFFSET
+}
+
+enum TransactionType {
+  ORDER
+  PAYOUT
+  REFUND
+  COMMISSION
+}
+
+model User {
+  id        String   @id @default(uuid())
+  email     String   @unique
+  phone     String?
+  name      String
+  password  String?
+  role      UserRole @default(USER)
+  latitude  Float?
+  longitude Float?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  shops     Shop[]
+  jobs      PrintJob[]
+  reviews   Review[]
+}
+
+model Shop {
+  id                 String             @id @default(uuid())
+  ownerId            String
+  owner              User               @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  name               String
+  address            String
+  latitude           Float
+  longitude          Float
+  phone              String
+  email              String
+  description        String?
+  images             String[]
+  operatingHours     Json // {mon: {open: "09:00", close: "21:00"}, ...}
+  ratingAvg          Float              @default(0)
+  ratingCount        Int                @default(0)
+  isActive           Boolean            @default(true)
+  isOnline           Boolean            @default(false)
+  isClosing          Boolean            @default(false)
+  lastSeen           DateTime?
+  verificationStatus VerificationStatus @default(PENDING)
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+
+  pricing       ShopPricing[]
+  capabilities  ShopCapability[]
+  jobs          PrintJob[]
+  reviews       Review[]
+  transactions  Transaction[]
+
+  @@index([latitude, longitude])
+  @@index([verificationStatus, isActive])
+}
+
+model ShopPricing {
+  id           String     @id @default(uuid())
+  shopId       String
+  shop         Shop       @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  paperSize    PaperSize
+  colorType    ColorType
+  pricePerPage Float
+  bulkSlabs    Json // [{min: 50, max: 100, discount: 0.1}, ...]
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  @@unique([shopId, paperSize, colorType])
+  @@index([shopId])
+}
+
+model ShopCapability {
+  id                  String        @id @default(uuid())
+  shopId              String        @unique
+  shop                Shop          @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  printerTypes        PrinterType[]
+  paperSizes          PaperSize[]
+  supportsColor       Boolean       @default(true)
+  supportsDoubleSided Boolean       @default(true)
+  supportsBinding     Boolean       @default(false)
+  supportsStapling    Boolean       @default(true)
+  maxPageCount        Int           @default(1000)
+  bindingPrice        Float         @default(0)
+  staplingPrice       Float         @default(0)
+  createdAt           DateTime      @default(now())
+  updatedAt           DateTime      @updatedAt
+}
+
+model PrintJob {
+  id                  String        @id @default(uuid())
+  userId              String
+  user                User          @relation(fields: [userId], references: [id])
+  shopId              String
+  shop                Shop          @relation(fields: [shopId], references: [id])
+  fileUrl             String
+  fileName            String
+  fileSize            Int
+  pageCount           Int
+  status              JobStatus     @default(PENDING)
+  config              Json // {paperSize, colorType, copies, doubleSided, pageRange, orientation, binding, stapling}
+  pricingBreakdown    Json // {basePrice, bulkDiscount, colorCharge, bindingCharge, total}
+  totalAmount         Float
+  commissionAmount    Float
+  paymentId           String?
+  paymentStatus       PaymentStatus @default(PENDING)
+  pickupCode          String        @unique // 6-digit OTP
+  pickupQr            String // QR code data
+  queuePosition       Int?
+  estimatedCompletion DateTime?
+  startedAt           DateTime?
+  completedAt         DateTime?
+  pickedUpAt          DateTime?
+  cancelledAt         DateTime?
+  cancellationReason  String?
+  refundRequested     Boolean       @default(false)
+  refundRequestedAt   DateTime?
+  refundReason        String?
+  refundStatus        RefundStatus  @default(NONE)
+  refundProcessedAt   DateTime?
+  createdAt           DateTime      @default(now())
+  updatedAt           DateTime      @updatedAt
+
+  review       Review?
+  transactions Transaction[]
+
+  @@index([shopId, status])
+  @@index([userId])
+  @@index([status, createdAt])
+}
+
+model Review {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id])
+  shopId    String
+  shop      Shop     @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  jobId     String   @unique
+  job       PrintJob @relation(fields: [jobId], references: [id])
+  rating    Int // 1-5
+  comment   String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([shopId, rating])
+}
+
+model Transaction {
+  id               String            @id @default(uuid())
+  shopId           String?
+  shop             Shop?             @relation(fields: [shopId], references: [id])
+  jobId            String?
+  job              PrintJob?         @relation(fields: [jobId], references: [id])
+  type             TransactionType
+  amount           Float
+  status           PaymentStatus
+  paymentGatewayId String?
+  metadata         Json?
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+
+  @@index([shopId, type])
+  @@index([jobId])
+}
